@@ -1,10 +1,13 @@
 import csv
+import os
 import tkinter as tk
 from datetime import datetime
 from tkinter import ttk, messagebox, filedialog
 
 FIELDS = ["id", "name", "category", "quantity", "price", "location", "created_at"]
 LABELS = ["ID", "Назва", "Категорія", "Кількість", "Ціна", "Склад/полиця", "Створено"]
+# Файл за замовчуванням лежить поруч зі скриптом, звідки б його не запускали
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "items.csv")
 
 def validate(item):
     item = {k: str(item.get(k) or "").strip() for k in FIELDS}
@@ -16,7 +19,7 @@ def validate(item):
         item["quantity"] = int(item["quantity"])
     else:
         errors["quantity"] = "кількість — ціле число ≥ 0"
-    price = item["price"].replace(",", ".")  
+    price = item["price"].replace(",", ".")
     item["price"] = float(price) if price.replace(".", "", 1).isdigit() else -1
     if item["price"] < 0:
         errors["price"] = "ціна — число ≥ 0"
@@ -41,7 +44,7 @@ class CsvStorage:
 
 class App:
     def __init__(self, root, storage):
-        self.storage, self.items, self.path, self.selected = storage, {}, None, None
+        self.root, self.storage, self.items, self.path, self.selected = root, storage, {}, None, None
         root.title("Облік товарів")
         ttk.Style().theme_use("clam")  # у цій темі підсвічування працює і на Windows
         ttk.Style().configure("Error.TEntry", fieldbackground="#fbb")
@@ -76,6 +79,13 @@ class App:
         self.status.grid(row=2, column=0, columnspan=3, sticky="ew")
         root.columnconfigure(1, weight=1)
         root.rowconfigure(1, weight=1)
+
+        # Автозавантаження: при старті читаємо файл за замовчуванням, якщо він є
+        self.path = DATA_FILE
+        if os.path.exists(DATA_FILE) and not self.load_file(DATA_FILE):
+            self.path = None  # файл зіпсований — не перезаписуємо його мовчки при виході
+        # Автозбереження: хрестик вікна викликає on_close замість простого закриття
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
 
     def refresh(self, message=None):
         q = self.search.get().lower()
@@ -121,8 +131,11 @@ class App:
 
     def open(self):
         path = filedialog.askopenfilename(filetypes=self.storage.filetypes)
-        if not path:
-            return
+        if path:
+            self.load_file(path)
+
+    def load_file(self, path):
+        """Читає файл; повертає True, якщо все добре, і False, якщо була помилка."""
         try:
             loaded = {}
             for n, row in enumerate(self.storage.load(path), start=2):
@@ -132,20 +145,31 @@ class App:
                     raise ValueError(f"Рядок {n}: " + ("; ".join(errors.values()) or "ID повторюється"))
                 loaded[item["id"]] = item
         except Exception as e:
-            return messagebox.showerror("Помилка відкриття", str(e))
+            messagebox.showerror("Помилка відкриття", str(e))
+            return False
         self.items, self.path = loaded, path  # повна заміна даних
         self.refresh(f"Завантажено {len(loaded)} товарів")
+        return True
 
     def save(self, ask_path=False):
+        """Зберігає дані; повертає True, якщо збережено, і False, якщо ні."""
         path = self.path if self.path and not ask_path else \
             filedialog.asksaveasfilename(defaultextension=".csv", filetypes=self.storage.filetypes)
-        if path:
-            try:
-                self.storage.save(path, self.items.values())
-                self.path = path
-                self.status.config(text=f"Збережено у {path}")
-            except OSError as e:
-                messagebox.showerror("Помилка збереження", str(e))
+        if not path:
+            return False
+        try:
+            self.storage.save(path, self.items.values())
+        except OSError as e:
+            messagebox.showerror("Помилка збереження", str(e))
+            return False
+        self.path = path
+        self.status.config(text=f"Збережено у {path}")
+        return True
+
+    def on_close(self):
+        # Закриваємо, лише якщо збереглося або користувач сам погодився втратити дані
+        if self.save() or messagebox.askyesno("Вихід", "Дані не збережено. Закрити без збереження?"):
+            self.root.destroy()
 
 if __name__ == "__main__":
     root = tk.Tk()
